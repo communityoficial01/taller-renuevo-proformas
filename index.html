@@ -213,6 +213,7 @@ const KEY="renuevo_proformas_v3";
 const CATALOG_URL="https://script.google.com/macros/s/AKfycbwTCPkUPg91rd443gWQDOsIKKCT0iAZvZu3Fjvnl3iwj09ST6zTAvnYYKu6sw-qlVuS/exec";
 let quotes=JSON.parse(localStorage.getItem(KEY)||"[]");
 let currentId=null,catalog=[],catalogLoaded=false;
+let centralLoaded=false,centralLoading=false,saveRequest=null;
 const $=id=>document.getElementById(id);
 const categories=[
  {id:"labor",title:"MANO DE OBRA",button:"Agregar trabajo"},
@@ -225,7 +226,25 @@ const ids=["docCode","date","payment","client","clientNumber","plate","make","mo
 const money=n=>(Number(n)||0).toLocaleString("es-BO",{minimumFractionDigits:2,maximumFractionDigits:2});
 const val=id=>$(id).value.trim();
 function safe(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function nextNumber(){return String(Math.max(0,...quotes.map(q=>Number(q.number)||0))+1).padStart(6,"0")}
+// El correlativo visible se consulta en la hoja central. El número definitivo
+// siempre lo asigna el servidor al guardar, bajo bloqueo, para evitar duplicados.
+function nextNumber(){return "000001"}
+function cargarSiguienteNumeroCentral(){
+ if(currentId)return;
+ const callbackName="renuevoNextNumberCallback";
+ window[callbackName]=function(respuesta){
+  try{
+   if(currentId||!respuesta||respuesta.error)return;
+   const numero=String(respuesta.number||1).padStart(6,"0");
+   $("docNumber").value=numero;
+   $("docCode").value="STNRM/00-"+numero;
+  }finally{delete window[callbackName];if(script.parentNode)script.remove();}
+ };
+ const script=document.createElement("script");
+ script.src=CATALOG_URL+(CATALOG_URL.includes("?")?"&":"?")+"api=nextNumber&callback="+callbackName+"&_="+Date.now();
+ script.onerror=function(){delete window[callbackName];script.remove();console.warn("No se pudo consultar el correlativo central. Se asignará al guardar.");};
+ document.body.appendChild(script);
+}
 function dateDMY(value){
  if(!value)return "";
  const parts=String(value).slice(0,10).split("-");
@@ -374,22 +393,46 @@ function saveQuote(){
  const data=collect();
  if(!data.client){alert("Ingresa el nombre del cliente antes de guardar.");$("client").focus();return}
  if(!categories.some(c=>data[c.id].length)){alert("Agrega al menos un concepto a la proforma.");return}
- if(currentId){
-  const q=quotes.find(x=>x.id===currentId);
-  if(q){q.versions=q.versions||[];q.versions.push({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(q.data))});q.data=data;q.updatedAt=new Date().toISOString();}
- }else{
-  const id=(crypto.randomUUID?crypto.randomUUID():String(Date.now()));
-  quotes.push({id,number:data.number,data,versions:[],createdAt:new Date().toISOString()});currentId=id;
- }
- localStorage.setItem(KEY,JSON.stringify(quotes));$("pageTitle").textContent="Proforma "+String(data.number).padStart(6,"0");
- alert("Proforma guardada en este navegador.");renderHistory();
+ if(saveRequest||pdfRequest){alert("Hay una operación en curso. Espera un momento.");return}
+ enviarGuardadoCentral(data,currentId);
 }
+function enviarGuardadoCentral(data,id){
+ const frame=document.createElement("iframe");
+ frame.name="renuevoSaveFrame_"+Date.now();frame.style.display="none";
+ const form=document.createElement("form");form.method="POST";form.action=CATALOG_URL;form.target=frame.name;form.style.display="none";
+ const field=document.createElement("input");field.type="hidden";field.name="payload";
+ field.value=JSON.stringify({action:"saveProforma",id:id||"",data:data});form.appendChild(field);
+ document.body.appendChild(frame);document.body.appendChild(form);
+ const timeout=setTimeout(()=>{if(!saveRequest)return;const req=saveRequest;saveRequest=null;req.form.remove();req.frame.remove();alert("No se recibió confirmación del guardado central. No cierres esta página; vuelve a intentarlo y verifica el historial.");},60000);
+ saveRequest={frame,form,timeout,data,previousId:id||""};form.submit();
+}
+function cargarHistorialCentral(){
+ if(centralLoading)return;centralLoading=true;
+ const callbackName="renuevoHistoryCallback";
+ window[callbackName]=function(registros){
+  centralLoading=false;centralLoaded=true;
+  if(Array.isArray(registros)){
+   const locales=quotes.filter(q=>!q.central);
+   const centrales=registros.map(r=>({id:String(r.id),number:Number(r.number)||0,data:r.data||{},versions:r.versions||[],createdAt:"",updatedAt:"",central:true}));
+   const idsCentrales=new Set(centrales.map(q=>String(q.id)));
+   quotes=centrales.concat(locales.filter(q=>!idsCentrales.has(String(q.id))));
+   localStorage.setItem(KEY,JSON.stringify(quotes));
+   if(!currentId)cargarSiguienteNumeroCentral();
+   if($("historyPanel")&&!$("historyPanel").classList.contains("hidden"))renderHistory();
+  }else{alert("No se pudo leer el historial central: "+(registros.mensaje||"respuesta no válida"));}
+  delete window[callbackName];script.remove();
+ };
+ const script=document.createElement("script");script.src=CATALOG_URL+(CATALOG_URL.includes("?")?"&":"?")+"api=history&callback="+callbackName+"&_="+Date.now();
+ script.onerror=function(){centralLoading=false;delete window[callbackName];script.remove();alert("No se pudo conectar con el historial central. Revisa tu conexión.");};
+ document.body.appendChild(script);
+}
+
 function newQuote(){
  currentId=null;$("pageTitle").textContent="Nueva proforma";$("docNumber").value=nextNumber();
  $("docCode").value="STNRM/00-"+nextNumber();$("date").value=new Date().toISOString().slice(0,10);
  ids.filter(id=>!["docCode","date","payment","discount"].includes(id)).forEach(id=>$(id).value="");
  $("payment").value="CONTADO";$("discount").value="0";
- categories.forEach(c=>$(c.id+"Rows").innerHTML="");categories.forEach(c=>addLine(c.id));calculate();hideHistory();
+ categories.forEach(c=>$(c.id+"Rows").innerHTML="");categories.forEach(c=>addLine(c.id));calculate();hideHistory();cargarSiguienteNumeroCentral();
 }
 function loadQuote(id){
  const q=quotes.find(x=>x.id===id);if(!q)return;currentId=id;const d=q.data;
@@ -398,7 +441,7 @@ function loadQuote(id){
  categories.forEach(c=>{$(c.id+"Rows").innerHTML="";(d[c.id]||[]).forEach(row=>addLine(c.id,row));if(!(d[c.id]||[]).length)addLine(c.id)});
  calculate();hideHistory();window.scrollTo({top:0,behavior:"smooth"});
 }
-function showHistory(){renderHistory();$("historyPanel").classList.remove("hidden");$("historyPanel").scrollIntoView({behavior:"smooth"})}
+function showHistory(){renderHistory();$("historyPanel").classList.remove("hidden");$("historyPanel").scrollIntoView({behavior:"smooth"});cargarHistorialCentral()}
 function hideHistory(){$("historyPanel").classList.add("hidden")}
 function renderHistory(){
  if(!quotes.length){$("historyList").innerHTML="<p class='hint'>Todavía no hay proformas guardadas.</p>";return}
@@ -426,6 +469,17 @@ let pdfRequest=null;
 
 window.addEventListener("message",function(event){
  const data=event.data;
+ if(data&&data.type==="renuevo-save-proforma"&&saveRequest){
+  const request=saveRequest;saveRequest=null;clearTimeout(request.timeout);request.form.remove();request.frame.remove();
+  if(!data.success){alert("No se pudo guardar la proforma: "+(data.error||"Error desconocido."));return;}
+  currentId=data.id;request.data.number=data.number;request.data.docNumber=String(data.number).padStart(6,"0");request.data.docCode=data.docCode;
+  $("docNumber").value=request.data.docNumber;$("docCode").value=request.data.docCode;
+  if(request.previousId&&String(request.previousId)!==String(data.id)){quotes=quotes.filter(q=>String(q.id)!==String(request.previousId));}
+  const existente=quotes.find(q=>String(q.id)===String(data.id));
+  if(existente){existente.number=data.number;existente.data=request.data;existente.central=true;}else{quotes.push({id:data.id,number:data.number,data:request.data,versions:[],createdAt:new Date().toISOString(),central:true});}
+  localStorage.setItem(KEY,JSON.stringify(quotes));$("pageTitle").textContent="Proforma "+String(data.number).padStart(6,"0");
+  alert("Proforma guardada correctamente en el historial central.");renderHistory();return;
+ }
  if(!data||data.type!=="renuevo-template-pdf"||!pdfRequest)return;
 
  const request=pdfRequest;
@@ -510,7 +564,7 @@ function numberWords(amount){
  const bol=Math.floor(amount),cent=Math.round((amount-bol)*100);
  return words(bol).replace(/\buno\b/g,"un")+" "+String(cent).padStart(2,"0")+"/100";
 }
-makeSections();newQuote();loadCatalog();
+makeSections();newQuote();loadCatalog();cargarHistorialCentral();
 </script>
 </body>
 </html>
