@@ -514,3 +514,282 @@ makeSections();newQuote();loadCatalog();
 </script>
 </body>
 </html>
+
+<script>
+/* ==========================================
+   CONEXIÓN CENTRAL DE PROFORMAS - RENUEVO
+   BLOQUE ADICIONAL: NO REEMPLAZA EL ORIGINAL
+========================================== */
+
+const RENUEVO_CENTRAL_URL = CATALOG_URL;
+
+function renuevoEnviarCentral(payload) {
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement("iframe");
+    const form = document.createElement("form");
+
+    const nombre = "renuevoCentral_" + Date.now() +
+      "_" + Math.floor(Math.random() * 10000);
+
+    frame.name = nombre;
+    frame.style.display = "none";
+
+    form.method = "POST";
+    form.action = RENUEVO_CENTRAL_URL;
+    form.target = nombre;
+    form.style.display = "none";
+
+    const campo = document.createElement("input");
+    campo.type = "hidden";
+    campo.name = "payload";
+    campo.value = JSON.stringify(payload);
+
+    form.appendChild(campo);
+    document.body.appendChild(frame);
+    document.body.appendChild(form);
+
+    form.submit();
+
+    setTimeout(() => {
+      form.remove();
+      frame.remove();
+      resolve(true);
+    }, 1800);
+  });
+}
+
+function renuevoLeerCentral() {
+  return new Promise((resolve, reject) => {
+    const callback = "renuevoHistorial_" + Date.now();
+    const script = document.createElement("script");
+    let terminado = false;
+
+    const timer = setTimeout(() => {
+      limpiar();
+      reject(new Error("No se pudo consultar el historial central."));
+    }, 20000);
+
+    function limpiar() {
+      if (terminado) return;
+      terminado = true;
+      clearTimeout(timer);
+      script.remove();
+      delete window[callback];
+    }
+
+    window[callback] = respuesta => {
+      if (terminado) return;
+      limpiar();
+
+      if (respuesta && respuesta.error) {
+        reject(new Error(respuesta.mensaje || "Error del historial."));
+        return;
+      }
+
+      const lista = Array.isArray(respuesta)
+        ? respuesta
+        : (respuesta.items || respuesta.proformas || []);
+
+      resolve(lista);
+    };
+
+    script.onerror = () => {
+      limpiar();
+      reject(new Error("No se pudo conectar con Google Sheets."));
+    };
+
+    script.src = RENUEVO_CENTRAL_URL +
+      "?api=history&callback=" + callback +
+      "&_=" + Date.now();
+
+    document.head.appendChild(script);
+  });
+}
+
+function renuevoPrepararProforma(item) {
+  const datos = item.data || item;
+
+  return {
+    id: String(item.id || datos.id || ""),
+    number: Number(item.number || datos.number || item.numero || 0),
+    data: datos,
+    versions: item.versions || [],
+    createdAt: item.createdAt || "",
+    updatedAt: item.updatedAt || ""
+  };
+}
+
+async function renuevoActualizarHistorial() {
+  const locales = [...quotes];
+
+  try {
+    const centrales = await renuevoLeerCentral();
+
+    const convertidas = centrales.map(renuevoPrepararProforma);
+    const combinadas = new Map();
+
+    locales.forEach(q => combinadas.set(String(q.id), q));
+    convertidas.forEach(q => combinadas.set(String(q.id), q));
+
+    quotes = [...combinadas.values()];
+
+    localStorage.setItem(KEY, JSON.stringify(quotes));
+
+    renderHistory();
+
+    if (!currentId && $("pageTitle").textContent === "Nueva proforma") {
+      $("docNumber").value = nextNumber();
+    }
+
+    console.log("Historial central consultado correctamente.");
+
+  } catch (error) {
+    console.error(error);
+    setCatalogStatus(
+      "No se pudo actualizar el historial central: " + error.message,
+      "error"
+    );
+  }
+}
+
+/* Guardar en Google Sheets y conservar respaldo local */
+window.saveQuote = async function() {
+  const data = collect();
+
+  if (!data.client) {
+    alert("Ingresa el nombre del cliente antes de guardar.");
+    $("client").focus();
+    return;
+  }
+
+  if (!categories.some(c => data[c.id].length)) {
+    alert("Agrega al menos un concepto a la proforma.");
+    return;
+  }
+
+  let id = currentId;
+
+  if (!id) {
+    id = crypto.randomUUID
+      ? crypto.randomUUID()
+      : String(Date.now());
+
+    currentId = id;
+
+    quotes.push({
+      id,
+      number: data.number,
+      data,
+      versions: [],
+      createdAt: new Date().toISOString()
+    });
+  } else {
+    const anterior = quotes.find(q => String(q.id) === String(id));
+
+    if (anterior) {
+      anterior.versions = anterior.versions || [];
+      anterior.versions.push({
+        savedAt: new Date().toISOString(),
+        data: JSON.parse(JSON.stringify(anterior.data))
+      });
+
+      anterior.data = data;
+      anterior.number = data.number;
+      anterior.updatedAt = new Date().toISOString();
+    }
+  }
+
+  localStorage.setItem(KEY, JSON.stringify(quotes));
+
+  $("pageTitle").textContent =
+    "Proforma " + String(data.number).padStart(6, "0");
+
+  try {
+    await renuevoEnviarCentral({
+      action: "saveProforma",
+      id: id,
+      data: data
+    });
+
+    await renuevoActualizarHistorial();
+
+    alert(
+      "Solicitud de guardado enviada a Google Sheets. " +
+      "Revisa el historial central antes de cerrar la página."
+    );
+
+  } catch (error) {
+    alert(
+      "No se pudo confirmar el guardado central. " +
+      "La copia local sigue conservada. " + error.message
+    );
+  }
+};
+
+/* Mostrar el historial central */
+window.showHistory = async function() {
+  $("historyPanel").classList.remove("hidden");
+  $("historyList").innerHTML =
+    "<p class='hint'>Consultando historial central...</p>";
+
+  await renuevoActualizarHistorial();
+
+  $("historyPanel").scrollIntoView({ behavior: "smooth" });
+};
+
+/* Migración voluntaria de las proformas locales */
+function renuevoAgregarBotonMigracion() {
+  const encabezado = $("historyPanel").querySelector(".section-title");
+
+  if (!encabezado || $("renuevoMigrarBtn")) return;
+
+  const boton = document.createElement("button");
+  boton.id = "renuevoMigrarBtn";
+  boton.className = "btn gold";
+  boton.textContent = "Migrar proformas de este navegador";
+
+  boton.onclick = async function() {
+    const locales = JSON.parse(localStorage.getItem(KEY) || "[]");
+
+    if (!locales.length) {
+      alert("No hay proformas locales para migrar.");
+      return;
+    }
+
+    if (!confirm(
+      "Se enviarán " + locales.length +
+      " proformas a Google Sheets. No se borrará la copia local. ¿Continuar?"
+    )) return;
+
+    boton.disabled = true;
+
+    try {
+      for (const q of locales) {
+        await renuevoEnviarCentral({
+          action: "saveProforma",
+          id: q.id,
+          data: q.data
+        });
+      }
+
+      await renuevoActualizarHistorial();
+
+      alert(
+        "Se enviaron las proformas para migración. " +
+        "Comprueba que aparezcan en el historial central."
+      );
+
+    } catch (error) {
+      alert("La migración no pudo completarse: " + error.message);
+    } finally {
+      boton.disabled = false;
+    }
+  };
+
+  encabezado.appendChild(boton);
+}
+
+renuevoAgregarBotonMigracion();
+renuevoActualizarHistorial();
+</script>
+</body>
