@@ -367,135 +367,22 @@ function calculate(){
  $("subtotal").textContent=money(t.sub);$("grandTotal").textContent=money(t.total)+" Bs";
 }
 function collect(){
- if(!currentId){
-  currentId=crypto.randomUUID
-   ? crypto.randomUUID()
-   : String(Date.now())+"-"+Math.random().toString(36).slice(2);
- }
-
- const data={
-  proformaId:currentId,
-  number:Number(val("docNumber"))||Number(nextNumber())
- };
-
- ids.forEach(id=>data[id]=val(id));
- categories.forEach(c=>data[c.id]=getRows(c.id));
-
- return data;
+ const data={number:Number(val("docNumber"))||Number(nextNumber())};
+ ids.forEach(id=>data[id]=val(id));categories.forEach(c=>data[c.id]=getRows(c.id));return data;
 }
 function saveQuote(){
  const data=collect();
-
- if(!data.client){
-  alert("Ingresa el nombre del cliente antes de guardar.");
-  $("client").focus();
-  return;
- }
-
- if(!categories.some(c=>data[c.id].length)){
-  alert("Agrega al menos un concepto a la proforma.");
-  return;
- }
-
- let q=quotes.find(x=>x.id===currentId);
-
- if(q){
-  q.versions=q.versions||[];
-  q.versions.push({
-   savedAt:new Date().toISOString(),
-   data:JSON.parse(JSON.stringify(q.data))
-  });
-  q.data=data;
-  q.updatedAt=new Date().toISOString();
+ if(!data.client){alert("Ingresa el nombre del cliente antes de guardar.");$("client").focus();return}
+ if(!categories.some(c=>data[c.id].length)){alert("Agrega al menos un concepto a la proforma.");return}
+ if(currentId){
+  const q=quotes.find(x=>x.id===currentId);
+  if(q){q.versions=q.versions||[];q.versions.push({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(q.data))});q.data=data;q.updatedAt=new Date().toISOString();}
  }else{
-  quotes.push({
-   id:currentId,
-   number:data.number,
-   data:data,
-   versions:[],
-   createdAt:new Date().toISOString()
-  });
+  const id=(crypto.randomUUID?crypto.randomUUID():String(Date.now()));
+  quotes.push({id,number:data.number,data,versions:[],createdAt:new Date().toISOString()});currentId=id;
  }
-
- localStorage.setItem(KEY,JSON.stringify(quotes));
- syncInventory(data);
-
- $("pageTitle").textContent="Proforma "+String(data.number).padStart(6,"0");
-
- alert("Proforma guardada correctamente.");
- renderHistory();
-}
- 
-function syncInventory(data){
- const frame=document.createElement("iframe");
- frame.name="renuevoStockFrame_"+Date.now();
- frame.style.display="none";
-
- const form=document.createElement("form");
- form.method="POST";
- form.action=CATALOG_URL;
- form.target=frame.name;
- form.style.display="none";
-
- const field=document.createElement("input");
- field.type="hidden";
- field.name="payload";
- field.value=JSON.stringify({
-  ...data,
-  action:"stock"
- });
-
- let terminado=false;
-
- function finalizar(mensaje){
-  if(terminado) return;
-  terminado=true;
-
-  window.removeEventListener("message", recibir);
-
-  clearTimeout(limite);
-
-  alert(mensaje);
-
-  form.remove();
-  frame.remove();
- }
-
- function recibir(event){
-  if(event.source !== frame.contentWindow) return;
-
-  const respuesta=event.data;
-
-  if(!respuesta || respuesta.type !== "renuevo-stock-result"){
-   return;
-  }
-
-  if(respuesta.success){
-   finalizar(
-    "¡Inventario actualizado correctamente!\n" +
-    (respuesta.message || "")
-   );
-  }else{
-   finalizar(
-    "ATENCIÓN: No se pudo actualizar el inventario.\n" +
-    (respuesta.message || "Error desconocido.")
-   );
-  }
- }
-
- window.addEventListener("message", recibir);
-
- document.body.appendChild(frame);
- document.body.appendChild(form);
-
- const limite=setTimeout(()=>{
-  finalizar(
-   "No se recibió confirmación del inventario. " +
-   "Revisa la conexión antes de volver a intentar."
-  );
- },60000);
-
- form.submit();
+ localStorage.setItem(KEY,JSON.stringify(quotes));$("pageTitle").textContent="Proforma "+String(data.number).padStart(6,"0");
+ alert("Proforma guardada en este navegador.");renderHistory();
 }
 function newQuote(){
  currentId=null;$("pageTitle").textContent="Nueva proforma";$("docNumber").value=nextNumber();
