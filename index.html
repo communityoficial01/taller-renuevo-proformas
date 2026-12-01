@@ -418,6 +418,7 @@ function saveQuote(){
  }
 
  localStorage.setItem(KEY,JSON.stringify(quotes));
+ syncInventory(data);
 
  $("pageTitle").textContent="Proforma "+String(data.number).padStart(6,"0");
 
