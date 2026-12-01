@@ -367,23 +367,64 @@ function calculate(){
  $("subtotal").textContent=money(t.sub);$("grandTotal").textContent=money(t.total)+" Bs";
 }
 function collect(){
- const data={number:Number(val("docNumber"))||Number(nextNumber())};
- ids.forEach(id=>data[id]=val(id));categories.forEach(c=>data[c.id]=getRows(c.id));return data;
+ if(!currentId){
+  currentId=(crypto.randomUUID?crypto.randomUUID():"P-"+Date.now()+"-"+Math.random().toString(36).slice(2));
+ }
+ const data={id:currentId,number:Number(val("docNumber"))||Number(nextNumber())};
+ ids.forEach(id=>data[id]=val(id));
+ categories.forEach(c=>data[c.id]=getRows(c.id));
+ return data;
 }
+
+function guardarHistorialLocal(data){
+ const now=new Date().toISOString();
+ let q=quotes.find(x=>x.id===currentId);
+ if(q){
+  q.versions=q.versions||[];
+  if(JSON.stringify(q.data)!==JSON.stringify(data)){
+   q.versions.push({savedAt:now,data:JSON.parse(JSON.stringify(q.data))});
+  }
+  q.data=JSON.parse(JSON.stringify(data));
+  q.number=data.number;
+  q.updatedAt=now;
+ }else{
+  quotes.push({id:currentId,number:data.number,data:JSON.parse(JSON.stringify(data)),versions:[],createdAt:now});
+ }
+ localStorage.setItem(KEY,JSON.stringify(quotes));
+ $("pageTitle").textContent="Proforma "+String(data.number).padStart(6,"0");
+ renderHistory();
+}
+
+let stockRequest=null;
+
+function enviarSolicitudStock(data){
+ if(stockRequest||pdfRequest){alert("Ya hay una operación en curso. Espera un momento.");return}
+ // Conserva el identificador y el borrador en este navegador antes de enviar.
+ guardarHistorialLocal(data);
+ const frame=document.createElement("iframe");
+ frame.name="renuevoStockFrame_"+Date.now();frame.style.display="none";
+ const form=document.createElement("form");
+ form.method="POST";form.action=CATALOG_URL;form.target=frame.name;form.style.display="none";
+ const field=document.createElement("input");field.type="hidden";field.name="payload";
+ field.value=JSON.stringify({...data,action:"stock"});form.appendChild(field);
+ document.body.appendChild(frame);document.body.appendChild(form);
+ const timeout=setTimeout(()=>{
+  if(!stockRequest)return;
+  const req=stockRequest;stockRequest=null;req.form.remove();req.frame.remove();
+  alert("No se recibió confirmación del inventario. La proforma quedó guardada en este navegador; vuelve a intentar Guardar para sincronizar el stock.");
+ },60000);
+ stockRequest={frame,form,timeout,data};
+ form.submit();
+}
+
 function saveQuote(){
  const data=collect();
  if(!data.client){alert("Ingresa el nombre del cliente antes de guardar.");$("client").focus();return}
  if(!categories.some(c=>data[c.id].length)){alert("Agrega al menos un concepto a la proforma.");return}
- if(currentId){
-  const q=quotes.find(x=>x.id===currentId);
-  if(q){q.versions=q.versions||[];q.versions.push({savedAt:new Date().toISOString(),data:JSON.parse(JSON.stringify(q.data))});q.data=data;q.updatedAt=new Date().toISOString();}
- }else{
-  const id=(crypto.randomUUID?crypto.randomUUID():String(Date.now()));
-  quotes.push({id,number:data.number,data,versions:[],createdAt:new Date().toISOString()});currentId=id;
- }
- localStorage.setItem(KEY,JSON.stringify(quotes));$("pageTitle").textContent="Proforma "+String(data.number).padStart(6,"0");
- alert("Proforma guardada en este navegador.");renderHistory();
+ if(stockRequest||pdfRequest){alert("Ya hay una operación en curso. Espera un momento.");return}
+ enviarSolicitudStock(data);
 }
+
 function newQuote(){
  currentId=null;$("pageTitle").textContent="Nueva proforma";$("docNumber").value=nextNumber();
  $("docCode").value="STNRM/00-"+nextNumber();$("date").value=new Date().toISOString().slice(0,10);
@@ -426,21 +467,31 @@ let pdfRequest=null;
 
 window.addEventListener("message",function(event){
  const data=event.data;
- if(!data||data.type!=="renuevo-template-pdf"||!pdfRequest)return;
+ if(!data||typeof data!=="object")return;
 
- const request=pdfRequest;
- pdfRequest=null;
- clearTimeout(request.timeout);
- request.form.remove();
- request.frame.remove();
-
- if(!data.success){
-  request.window.close();
-  alert("No se pudo generar la proforma con el formato original de HOJA 1.\\n\\n"+(data.error||"Error desconocido."));
+ if(data.type==="renuevo-stock-result"&&stockRequest){
+  const request=stockRequest;stockRequest=null;
+  clearTimeout(request.timeout);request.form.remove();request.frame.remove();
+  if(!data.success){
+   alert("No se pudo actualizar el inventario. La proforma quedó guardada en este navegador.\n\n"+(data.error||"Error desconocido."));
+   return;
+  }
+  alert(data.message||"Proforma guardada y existencias actualizadas correctamente.");
   return;
  }
 
+ if(data.type!=="renuevo-template-pdf"||!pdfRequest)return;
+ const request=pdfRequest;pdfRequest=null;
+ clearTimeout(request.timeout);request.form.remove();request.frame.remove();
+ if(!data.success){
+  request.window.close();
+  alert("No se pudo generar la proforma con el formato original de HOJA 1.\n\n"+(data.error||"Error desconocido."));
+  return;
+ }
  try{
+  // La misma identificación queda guardada para que futuras impresiones
+  // o ediciones solo ajusten la diferencia de cantidades en el inventario.
+  guardarHistorialLocal(request.data);
   const binary=atob(data.base64||"");
   const bytes=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
@@ -458,47 +509,30 @@ function printQuote(){
  const d=collect();
  if(!d.client){alert("Ingresa el nombre del cliente antes de imprimir.");$("client").focus();return}
  if(!categories.some(c=>(d[c.id]||[]).some(row=>String(row.description||"").trim()))){
-  alert("Agrega al menos un concepto a la proforma.");
-  return;
+  alert("Agrega al menos un concepto a la proforma.");return;
  }
- if(pdfRequest){alert("Ya se está generando una proforma. Espera un momento.");return}
-
+ if(pdfRequest||stockRequest){alert("Ya hay una operación en curso. Espera un momento.");return}
+ // Guarda el ID y el borrador antes de enviar la impresión para evitar
+ // que una recarga del navegador genere otro ID para la misma proforma.
+ guardarHistorialLocal(d);
  const pdfWindow=window.open("about:blank","_blank");
  if(!pdfWindow){
-  alert("El navegador bloqueó la ventana del PDF. Permite las ventanas emergentes para esta página e inténtalo nuevamente.");
-  return;
+  alert("El navegador bloqueó la ventana del PDF. Permite las ventanas emergentes para esta página e inténtalo nuevamente.");return;
  }
-
  const frame=document.createElement("iframe");
- frame.name="renuevoPdfFrame_"+Date.now();
- frame.style.display="none";
-
+ frame.name="renuevoPdfFrame_"+Date.now();frame.style.display="none";
  const form=document.createElement("form");
- form.method="POST";
- form.action=CATALOG_URL;
- form.target=frame.name;
- form.style.display="none";
-
- const field=document.createElement("input");
- field.type="hidden";
- field.name="payload";
- field.value=JSON.stringify(d);
- form.appendChild(field);
-
- document.body.appendChild(frame);
- document.body.appendChild(form);
-
+ form.method="POST";form.action=CATALOG_URL;form.target=frame.name;form.style.display="none";
+ const field=document.createElement("input");field.type="hidden";field.name="payload";
+ field.value=JSON.stringify({...d,action:"pdf"});form.appendChild(field);
+ document.body.appendChild(frame);document.body.appendChild(form);
  const timeout=setTimeout(()=>{
   if(!pdfRequest)return;
-  const request=pdfRequest;
-  pdfRequest=null;
-  request.form.remove();
-  request.frame.remove();
-  request.window.close();
+  const request=pdfRequest;pdfRequest=null;
+  request.form.remove();request.frame.remove();request.window.close();
   alert("La generación del PDF tardó demasiado. Inténtalo nuevamente.");
  },120000);
-
- pdfRequest={window:pdfWindow,frame,form,timeout};
+ pdfRequest={window:pdfWindow,frame,form,timeout,data:d};
  form.submit();
 }
 function numberWords(amount){
