@@ -367,8 +367,21 @@ function calculate(){
  $("subtotal").textContent=money(t.sub);$("grandTotal").textContent=money(t.total)+" Bs";
 }
 function collect(){
- const data={number:Number(val("docNumber"))||Number(nextNumber())};
- ids.forEach(id=>data[id]=val(id));categories.forEach(c=>data[c.id]=getRows(c.id));return data;
+ if(!currentId){
+  currentId = crypto.randomUUID
+   ? crypto.randomUUID()
+   : String(Date.now());
+ }
+
+ const data={
+  proformaId: currentId,
+  number: Number(val("docNumber")) || Number(nextNumber())
+ };
+
+ ids.forEach(id=>data[id]=val(id));
+ categories.forEach(c=>data[c.id]=getRows(c.id));
+
+ return data;
 }
 function saveQuote(){
  const data=collect();
