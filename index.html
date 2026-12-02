@@ -423,8 +423,17 @@ function renderHistory(){
  if(!quotes.length){$("historyList").innerHTML="<p class='hint'>Todavía no hay proformas guardadas.</p>";return}
  $("historyList").innerHTML=[...quotes].sort((a,b)=>b.number-a.number).map(q=>{
   const t=categories.reduce((s,c)=>s+sumRows(q.data[c.id]||[]),0)-(Number(q.data.discount)||0);
-  return `<div class="history-item"><div><strong>Proforma ${String(q.number).padStart(6,"0")} · ${safe(q.data.client)}</strong><small>${safe(dateDMY(q.data.date))} · Total: Bs ${money(Math.max(0,t))} · Versiones anteriores: ${(q.versions||[]).length}</small></div><div class="history-actions"><button class="btn secondary" onclick="loadQuote('${q.id}')">Abrir</button><button class="btn danger" onclick="showVersions('${q.id}')">Versiones</button></div></div>`;
+  return `<div class="history-item"><div><strong>Proforma ${String(q.number).padStart(6,"0")} · ${safe(q.data.client)}</strong><small>${safe(dateDMY(q.data.date))} · Total: Bs ${money(Math.max(0,t))} · Versiones anteriores: ${(q.versions||[]).length}</small></div><div class="history-actions"><button class="btn secondary" onclick="loadQuote('${q.id}')">Abrir</button><button class="btn danger" onclick="showVersions('${q.id}')">Versiones</button><button class="btn danger" onclick="deleteQuote('${q.id}')">Eliminar</button></div></div>`;
  }).join("");
+}
+function deleteQuote(id){
+ const q=quotes.find(x=>x.id===id);if(!q)return;
+ if(!confirm("¿Seguro que deseas eliminar la proforma "+String(q.number).padStart(6,"0")+"? Esta acción no se puede deshacer."))return;
+ quotes=quotes.filter(x=>x.id!==id);
+ localStorage.setItem(KEY,JSON.stringify(quotes));
+ if(currentId===id){currentId=null;newQuote();}
+ renderHistory();
+ alert("Proforma eliminada del historial de este navegador.");
 }
 function showVersions(id){
  const q=quotes.find(x=>x.id===id);if(!q)return;const vs=q.versions||[];
