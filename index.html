@@ -273,6 +273,8 @@ function loadCatalog(){
   try{
    if(data&&data.error)throw new Error(data.mensaje||"Google Apps Script devolvió un error.");
    const items=Array.isArray(data)?data:(data.items||data.catalogo||[]);
+   console.log("TOTAL RECIBIDO:", items.length);
+console.log("PRODUCTO 001-042:", items.find(x=>String(x.codigo||x.code||"").trim()==="001-042"));
    if(!Array.isArray(items))throw new Error("La respuesta del catálogo no tiene el formato esperado.");
    catalog=items.map(x=>({
     code:String(x.codigo??x.code??x.CODIGO??"").trim(),
