@@ -514,3 +514,23 @@ makeSections();newQuote();loadCatalog();
 </script>
 </body>
 </html>
+
+<script>
+/* IDENTIFICADOR UNICO PARA CADA PROFORMA */
+
+const renuevoCollectOriginal = collect;
+
+window.collect = function() {
+  const datos = renuevoCollectOriginal();
+
+  if (!currentId) {
+    currentId = crypto.randomUUID
+      ? crypto.randomUUID()
+      : "RENUEVO-" + Date.now();
+  }
+
+  datos.id = currentId;
+
+  return datos;
+};
+</script>
