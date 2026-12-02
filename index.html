@@ -225,7 +225,13 @@ const ids=["docCode","date","payment","client","clientNumber","plate","make","mo
 const money=n=>(Number(n)||0).toLocaleString("es-BO",{minimumFractionDigits:2,maximumFractionDigits:2});
 const val=id=>$(id).value.trim();
 function safe(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function nextNumber(){return String(Math.max(0,...quotes.map(q=>Number(q.number)||0))+1).padStart(6,"0")}
+function nextNumber(){
+ const numeros = quotes
+  .map(q => parseInt(String(q.number).replace(/\D/g,""),10))
+  .filter(n => Number.isFinite(n) && n > 0 && n < 1000000);
+
+ return String(Math.max(9,...numeros)+1).padStart(6,"0");
+}
 function dateDMY(value){
  if(!value)return "";
  const parts=String(value).slice(0,10).split("-");
